@@ -1,7 +1,7 @@
 {
   "name": "iptv-player",
   "productName": "VISTA",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "IPTV player for Xtream and M3U",
   "author": "VISTA",
   "private": true,

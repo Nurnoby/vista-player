@@ -17,6 +17,7 @@ export function createPlayer(hooks) {
   const time = h('span', { class: 'p-time p-vod' });
   const muteBtn = btn('volume', 'Mute', () => { video.muted = !video.muted; });
   const vol = h('input', { type: 'range', class: 'p-vol', min: 0, max: 1, step: .05, value: 1, 'aria-label': 'Volume' });
+  const liveBtns = [btn('panel', 'Channel list', () => hooks.lists(), 'p-tv'), btn('prev', 'Previous channel (Page Up)', () => hooks.zap(-1), 'p-tv'), btn('down', 'Next channel (Page Down)', () => hooks.zap(1), 'p-tv')];
   const nextBtn = btn('next', 'Next episode', () => hooks.next());
   const menu = h('div', { class: 'p-menu', hidden: true });
   let openMenu = '', menuBtn = null;
@@ -38,9 +39,10 @@ export function createPlayer(hooks) {
     h('div', { class: 'p-top' }, back, title, live), menu,
     h('div', { class: 'p-bar' }, seek, h('div', { class: 'p-row' }, playBtn,
       btn('back10', 'Back 10 seconds', () => skip(-10), 'p-vod'), btn('fwd10', 'Forward 10 seconds', () => skip(10), 'p-vod'),
-      nextBtn, muteBtn, vol, time, h('span', { class: 'grow' }), pipBtn, fitBtn, speedBtn, audioBtn, subBtn, qualityBtn, btn('full', 'Fullscreen', () => fullscreen()))));
+      liveBtns, nextBtn, muteBtn, vol, time, h('span', { class: 'grow' }), pipBtn, fitBtn, speedBtn, audioBtn, subBtn, qualityBtn, btn('full', 'Fullscreen', () => fullscreen()))));
 
   let cur = null, engine = null, session = 0, mode = '', offset = 0, info = null, audioIndex = null;
+  let stall;
   let limit = 0, fullHeight = 0, baseMode = '';
   let force = false, played = false, retries = 0, target = null, seekTimer, idle, watchdog;
 
@@ -83,7 +85,7 @@ export function createPlayer(hooks) {
 
   function release() {
     session++;
-    clearTimeout(seekTimer); clearTimeout(watchdog);
+    clearTimeout(seekTimer); clearTimeout(watchdog); clearTimeout(stall);
     target = null;
     clearCaptions();
     video.playbackRate = video.defaultPlaybackRate = cur && !cur.live ? speed : 1;
@@ -166,7 +168,8 @@ export function createPlayer(hooks) {
     if (kind !== 'convert') watchdog = setTimeout(async () => {
       if (video.readyState >= 2) return;
       const found = await request(`/api/media?${sourceQuery(cur)}`).then(r => r.json()).catch(() => null);
-      if (found && me === session && video.readyState < 2) { info = found; load('convert', at); }
+      if (me !== session || video.readyState >= 2) return;
+      if (found) { info = found; load('convert', at); } else if (cur.live) broken(false);
     }, 9000);
     video.play().catch(e => { if (me === session && e.name === 'NotAllowedError') say('Press play to start'); });
   }
@@ -321,6 +324,10 @@ export function createPlayer(hooks) {
     if (!cur) return;
     if (cur.live && played && video.currentTime > 5) cushion = Math.min(8, cushion + 1.5);
     say('Buffering…');
+    clearTimeout(stall);
+    const me = session;
+    // A live stream that stays frozen has usually lost its connection without saying so
+    if (cur.live && played) stall = setTimeout(() => { if (me === session && !video.paused && video.readyState < 3) broken(false); }, 8000);
   });
   video.addEventListener('error', () => { if (cur && video.getAttribute('src') && !engine) broken(true); });
   video.addEventListener('ended', () => {

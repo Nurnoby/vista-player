@@ -122,3 +122,16 @@ test('single-channel xtream guide', () => {
   assert.deepEqual(C.shortEpg({ epg_listings: [{ title: b('সংবাদ'), description: '', start_timestamp: '10', stop_timestamp: '20' }] }), [{ start: 10000, stop: 20000, title: 'সংবাদ', desc: '' }]);
   assert.deepEqual(C.shortEpg(null), []);
 });
+
+test('long category lists become a short grouped menu', async () => {
+  const { groupCategories, tidy } = await import('../public/categories.js');
+  const cats = ['ISLAMIC', 'CRICKET', 'CRI | T20 WORLD CUP (2026)', 'WWE (VIP)', 'Premier League (Live Events)', 'GOLF', 'TENNIS', 'SNOOKER', 'PAKISTAN | NEWS', 'PAKISTAN | ENTERTAINMENT',
+    '24/7 RAMAZAN SPECIAL JEETO PAKISTAN SHOW', 'BIGG BOSS S20 2026 24/7', 'INDIAN | SHOW', 'INDIAN | SPORTS', 'FOO | ONE', 'FOO | TWO', 'BAR | ALONE'];
+  const g = groupCategories(cats), names = g.map(x => x.name ? `${x.name}(${x.items.length})` : x.label);
+  assert.deepEqual(names, ['Islamic', 'Sports(7)', 'Pakistan(2)', '24/7 channels(2)', 'India(2)', 'Foo(2)', 'Bar | Alone']);
+  assert.deepEqual(g[2].items.map(x => x.label), ['News', 'Entertainment']);
+  assert.equal(g[1].items[1].label, 'Cricket: T20 World Cup (2026)');
+  assert.deepEqual(g.flatMap(x => x.items || [x]).map(x => x.cat).sort(), [...cats].sort());
+  assert.equal(tidy('BIGG BOSS S20 2026 24/7'), 'Bigg Boss S20 2026 24/7');
+  assert.equal(groupCategories(['A | B', 'A | C'])[0].items, undefined);
+});

@@ -1,5 +1,6 @@
 import { h, icon, store, settings, saveSettings, request, sourceQuery, duration, runtime, clock, toast } from './ui.js';
 import * as C from './catalog.js';
+import { groupCategories, tidy } from './categories.js';
 import { createPlayer } from './player.js';
 import { nameKeys, countryOf, plainName } from './names.js';
 
@@ -31,11 +32,11 @@ const myList = {
   has: i => myList.keys.has(keyOf(i)),
   keys: new Set(),
   sync() { this.keys = new Set(this.all().map(keyOf)); },
-  toggle(i) {
+  toggle(i, where = 'My List') {
     const k = keyOf(i), had = this.keys.has(k);
     store.set(`list:${server.pid}`, had ? this.all().filter(x => keyOf(x) !== k) : [slim(i), ...this.all()]);
     this.sync();
-    toast(had ? 'Removed from My List' : 'Added to My List');
+    toast(had ? `Removed from ${where}` : `Added to ${where}`);
   },
 };
 const progress = {
@@ -249,6 +250,8 @@ const player = createPlayer({
   media: m => stage?.media(m),
   next: () => queue[at + 1] && playQueue(at + 1),
   close: () => goBack(),
+  zap: d => live.zap?.(d),
+  lists: () => live.lists?.(),
   // The same channel is often listed more than once: HD, FHD, SD, backup
   versions: cur => {
     if (!cur.channel || !live.play) return [];
@@ -312,15 +315,63 @@ function listButton(i, cls = '') {
 const shelf = (title, href, cards) => cards.length ? h('section', {}, h('div', { class: 'row-head' }, h('h2', {}, title), href && h('a', { href }, 'See all', icon('chevron'))), h('div', { class: 'shelf' }, cards)) : null;
 const empty = (title, text, ...actions) => h('div', { class: 'empty' }, h('h2', {}, title), h('p', {}, text), h('div', { class: 'actions' }, actions));
 const catIcon = name => icon([[/sport|cricket|football|soccer|ppv/i, 'sports'], [/movie|film|cinema/i, 'film'], [/series|drama/i, 'series'], [/news/i, 'news'], [/kid|cartoon|child|anim/i, 'kids'], [/music/i, 'music'], [/docu|discover|nature|science/i, 'doc']].find(([re]) => re.test(name))?.[1] || 'tv');
-function catList(title, all, cats, current, pick) {
-  const side = h('div', { class: 'side' }, h('h2', {}, title));
-  const add = (value, label, ic) => side.append(h('button', { 'aria-current': value === current ? 'true' : null, onclick: e => {
-    side.querySelector('[aria-current]')?.removeAttribute('aria-current');
-    e.currentTarget.setAttribute('aria-current', 'true');
-    pick(value);
-  } }, ic, h('span', {}, label)));
-  add('', all, icon('tv'));
-  for (const c of cats) add(c, c, catIcon(c));
+const recentIds = () => store.get(`recent:${server.pid}`, []);
+/** What a menu choice means: '' everything, 'fav', 'recent', 'c:<category>' or 'g:<group>'. */
+function choice(kind, key) {
+  if (key === 'recent') { const ids = new Set(recentIds()); return { label: 'Recently watched', test: i => ids.has(i.id) }; }
+  if (key === 'fav') return { label: 'Favorites', test: myList.has };
+  if (key.startsWith('c:')) { const cat = key.slice(2); return { label: tidy(cat), test: i => i.cat === cat }; }
+  if (key.startsWith('g:')) {
+    const g = groupCategories(lib.cats[kind], { themes: kind === 'live' }).find(x => x.name === key.slice(2));
+    const cats = new Set(g?.items.map(x => x.cat));
+    return { label: key.slice(2), test: i => cats.has(i.cat) };
+  }
+  return { label: '', test: () => true };
+}
+function catList(title, all, kind, current, pick) {
+  const count = new Map();
+  for (const i of lib[kind]) count.set(i.cat, (count.get(i.cat) || 0) + 1);
+  const menu = groupCategories(lib.cats[kind], { themes: kind === 'live' });
+  const flat = menu.flatMap(g => g.items ? g.items.map(x => ({ ...x, group: g.name })) : [g]);
+  const pinKey = `pins:${server.pid}:${kind}`;
+  let pins = store.get(pinKey, []), words = '';
+  const open = new Set(menu.filter(g => g.items && (current === `g:${g.name}` || g.items.some(x => current === `c:${x.cat}`))).map(g => g.name));
+  const box = h('div', { class: 'cats' });
+  const choose = key => { current = key; pick(key); draw(key); };
+  const item = (key, label, ic, n, cat) => {
+    const pinned = pins.includes(cat);
+    return h('div', { class: 'cat' }, h('button', { 'data-key': key, title: cat || label, 'aria-current': key === current ? 'true' : null, onclick: () => choose(key) }, ic, h('span', {}, label), n != null && h('small', {}, n.toLocaleString())),
+      cat && h('button', { class: `pin${pinned ? ' on' : ''}`, tabIndex: -1, title: pinned ? 'Unpin' : 'Pin to top', 'aria-label': pinned ? `Unpin ${label}` : `Pin ${label} to top`, onclick: () => {
+        pins = pinned ? pins.filter(c => c !== cat) : [...pins, cat];
+        store.set(pinKey, pins);
+        draw();
+      } }, icon('pin')));
+  };
+  const one = (x, label = x.label) => item(`c:${x.cat}`, label, catIcon(x.cat), count.get(x.cat) || 0, x.cat);
+  const group = g => {
+    const on = open.has(g.name), sum = g.items.reduce((n, x) => n + (count.get(x.cat) || 0), 0), inside = !on && g.items.some(x => current === `c:${x.cat}`);
+    return h('div', { class: 'group' }, h('button', { class: `fold${inside ? ' inside' : ''}`, 'data-key': `fold:${g.name}`, 'aria-expanded': String(on), onclick: () => { if (on) open.delete(g.name); else open.add(g.name); draw(`fold:${g.name}`); } },
+      catIcon(g.name), h('span', {}, g.name), h('small', {}, sum.toLocaleString()), icon('chevron')),
+    on && h('div', { class: 'sub' }, item(`g:${g.name}`, `All ${g.name}`, null, sum), g.items.map(x => one(x))));
+  };
+  const draw = focus => {
+    const top = side.scrollTop, find = words.toLowerCase().split(/\s+/).filter(Boolean);
+    if (find.length) {
+      const hits = flat.filter(x => find.every(w => `${x.cat} ${x.group || ''} ${x.label}`.toLowerCase().includes(w)));
+      box.replaceChildren(...hits.map(x => one(x, x.group ? `${x.group}: ${x.label}` : x.label)), hits.length ? '' : h('p', { class: 'dim none' }, 'No category matches.'));
+    } else {
+      const pinnedItems = pins.map(c => flat.find(x => x.cat === c)).filter(Boolean);
+      box.replaceChildren(item('', all, icon('tv'), lib[kind].length), kind === 'live' ? item('fav', 'Favorites', icon('star'), lib.live.filter(myList.has).length) : '', kind === 'live' ? item('recent', 'Recently watched', icon('history')) : '',
+        ...(pinnedItems.length ? [h('h3', {}, 'Pinned'), ...pinnedItems.map(x => one(x, x.group && x.group !== 'Sports' ? `${x.group}: ${x.label}` : x.label)), h('h3', {}, 'All categories')] : []),
+        ...menu.map(x => x.items ? group(x) : one(x)));
+    }
+    side.scrollTop = top;
+    if (focus != null) [...box.querySelectorAll('[data-key]')].find(b => b.dataset.key === focus)?.focus({ preventScroll: true });
+  };
+  const side = h('div', { class: 'side' }, h('h2', {}, title),
+    flat.length > 12 && h('input', { type: 'search', placeholder: 'Find a category', 'aria-label': 'Find a category', oninput: e => { words = e.target.value; draw(); } }), box);
+  side.redraw = () => draw();
+  draw();
   return side;
 }
 
@@ -389,11 +440,12 @@ function gridView(kind) {
   const add = to => { grid.append(...items.slice(shown, to).map(posterCard)); shown = Math.max(shown, Math.min(to, items.length)); st.count = shown; };
   const fill = (n = 60) => {
     const words = st.text.toLowerCase().split(/\s+/).filter(Boolean);
-    items = lib[kind].filter(i => (!st.cat || i.cat === st.cat) && words.every(w => i.name.toLowerCase().includes(w)));
+    const chosen = choice(kind, st.cat);
+    items = lib[kind].filter(i => chosen.test(i) && words.every(w => i.name.toLowerCase().includes(w)));
     if (st.sort === 'name') items.sort((a, b) => a.name.localeCompare(b.name));
     else if (st.sort === 'rating') items.sort((a, b) => (b.rating <= 10 ? b.rating || 0 : 0) - (a.rating <= 10 ? a.rating || 0 : 0));
     else items = byAdded(items);
-    head.textContent = st.cat || `All ${label.toLowerCase()}`;
+    head.textContent = chosen.label || `All ${label.toLowerCase()}`;
     count.textContent = items.length.toLocaleString();
     none.hidden = items.length > 0;
     shown = 0; grid.replaceChildren(); add(n);
@@ -407,7 +459,7 @@ function gridView(kind) {
   const top = st.top;
   fill(st.count);
   requestAnimationFrame(() => { content.scrollTop = top; });
-  return h('div', { class: 'split' }, catList('Genres', `All ${label.toLowerCase()}`, lib.cats[kind], st.cat, c => { st.cat = c; fill(); content.scrollTop = 0; }), content);
+  return h('div', { class: 'split' }, catList('Genres', `All ${label.toLowerCase()}`, kind, st.cat, c => { st.cat = c; fill(); content.scrollTop = 0; }), content);
 }
 
 function findTitle(kind, id) {
@@ -502,17 +554,19 @@ const live = { cat: '', text: '', item: null, start: null, paint: null, zap: nul
 function playLive(i) {
   live.item = i;
   store.set(`last:${server.pid}`, i.id);
+  store.set(`recent:${server.pid}`, [i.id, ...recentIds().filter(x => x !== i.id)].slice(0, 40));
   // The direct stream runs seconds closer to live than HLS, which waits for whole segments
   const can = f => !full.account?.formats?.length || full.account.formats.includes(f);
   const fmt = (settings.liveDelay === 'low' && can('ts')) || !can('m3u8') ? 'ts' : 'm3u8';
   const alt = !i.url && fmt === 'ts' && can('m3u8') ? C.streamUrl(server, i, 'm3u8') : null;
   queue = []; at = -1;
-  player.play({ live: true, channel: i, url: C.streamUrl(server, i, fmt), alt, ua: i.ua, ref: i.ref, title: i.name });
+  player.play({ live: true, channel: i, url: C.streamUrl(server, i, fmt), alt, ua: i.ua, ref: i.ref, title: plainName(i.name), sub: epg.now(i)?.title });
 }
 function liveView() {
   if (!lib.live.length) return empty('No channels here', `${server.name} does not include live channels.`, h('a', { class: 'btn', href: '#/movies' }, 'Browse movies'));
   let shown = [], cursor = -1, frame = 0, cols = 1, ROW = 54;
   const rows = h('div', { id: 'rows' }), list = h('div', { id: 'list', role: 'listbox', tabIndex: 0, 'aria-label': 'Channels' }, rows);
+  const none = h('p', { class: 'nothing dim' });
   const head = h('h2'), guide = h('section', { class: 'epg', 'aria-label': 'TV guide' });
 
   const isGrid = () => settings.channelView === 'grid';
@@ -530,21 +584,29 @@ function liveView() {
       return h('div', { class: `ch${isGrid() ? ' card' : ''}${i === cursor ? ' cursor' : ''}${playing ? ' playing' : ''}`, id: `ch-${i}`, role: 'option', 'aria-selected': String(playing), 'aria-setsize': shown.length, 'aria-posinset': i + 1, 'data-i': i, style: `top:${Math.floor(i / cols) * ROW}px;height:${ROW - 6}px;left:calc(12px + (100% - 20px) / ${cols} * ${i % cols});width:calc((100% - 20px) / ${cols} - 6px)` },
         logoTile(c),
         h('div', { class: 'txt', title: c.name }, h('div', {}, isGrid() ? plainName(c.name) : c.name), epg.now(c) && h('div', { class: 'on' }, epg.now(c).title)),
-        h('button', { class: `fav${on ? ' on' : ''}`, tabIndex: -1, title: on ? 'Remove from My List' : 'Add to My List', 'aria-label': 'My List' }, icon(on ? 'check' : 'plus')));
+        h('button', { class: `fav${on ? ' on' : ''}`, tabIndex: -1, title: on ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite' }, icon('star')));
     }));
+    none.replaceChildren(...(shown.length ? [] : live.text ? ['No channel matches. Try a shorter word.'] : live.cat === 'fav' ? ['Press the star on a channel to keep it here.'] : ['Nothing here yet.']));
     if (cursor >= from && cursor < to) list.setAttribute('aria-activedescendant', `ch-${cursor}`); else list.removeAttribute('aria-activedescendant');
     epg.want(shown.slice(from, to));
   };
   const drawGuide = () => {
     const i = live.item, items = i ? epg.list(i) : [], cur = i && epg.now(i), next = items.find(p => p !== cur);
     if (i) { epg.want([i]); epg.ask(i); }
+    if (!i) return guide.replaceChildren();
+    const on = myList.has(i), cat = choice('live', `c:${i.cat}`).label;
+    const focused = guide.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+    const act = (name, label, ic, fn, props = {}) => h('button', { class: `btn ${props.cls || ''}`, 'data-act': name, title: props.title || label, ...props.attrs, onclick: fn }, icon(ic), h('span', {}, label));
     guide.replaceChildren(
-      h('button', { class: 'open', 'aria-expanded': String(live.openGuide), disabled: !items.length, onclick: () => { live.openGuide = !live.openGuide; drawGuide(); guide.querySelector('button').focus(); } }, icon('guide'), 'EPG'),
-      h('div', { class: 'now' }, h('div', { class: 'lab' }, 'Now Playing'), h('div', { class: 'prog' }, cur?.title || i?.name || 'Choose a channel'),
-        h('div', { class: 'when' }, cur ? [`${clock(cur.start)} to ${clock(cur.stop)}`, meter((Date.now() - cur.start) / (cur.stop - cur.start))]
-          : !i ? '' : epg.data.has(i.id) ? 'No schedule is published for this channel' : 'Looking for the schedule…')),
-      h('div', { class: 'nxt' }, next && [h('div', { class: 'lab' }, 'Next'), h('div', { class: 'prog' }, next.title), h('div', { class: 'when' }, `${clock(next.start)} to ${clock(next.stop)}`)]),
+      logoTile(i),
+      h('div', { class: 'now' }, h('div', { class: 'prog' }, plainName(i.name)),
+        cur ? [h('div', { class: 'show' }, cur.title), h('div', { class: 'when' }, `${clock(cur.start)} to ${clock(cur.stop)}`, meter((Date.now() - cur.start) / (cur.stop - cur.start)))] : h('div', { class: 'when' }, cat)),
+      next ? h('div', { class: 'nxt' }, h('div', { class: 'lab' }, `Next at ${clock(next.start)}`), h('div', { class: 'show' }, next.title)) : h('div'),
+      h('div', { class: 'actions' },
+        act('fav', on ? 'Favorite' : 'Add to favorites', 'star', () => { live.toggleFav(i); }, { cls: on ? 'starred' : '', attrs: { 'aria-pressed': String(on) } }),
+        items.length > 0 && act('guide', 'TV guide', 'guide', () => { live.openGuide = !live.openGuide; drawGuide(); }, { attrs: { 'aria-expanded': String(live.openGuide) } })),
       live.openGuide && items.length ? h('ol', {}, items.slice(0, 30).map(p => h('li', {}, h('span', { class: 'dim' }, `${clock(p.start)} to ${clock(p.stop)}`), h('strong', {}, p.title), p.desc && h('p', {}, p.desc)))) : '');
+    if (focused) guide.querySelector(`[data-act=${focused}]`)?.focus();
   };
   const move = i => {
     if (!shown.length) return;
@@ -556,9 +618,12 @@ function liveView() {
   };
   const filter = () => {
     const words = live.text.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = lib.live.filter(c => (!live.cat || c.cat === live.cat) && words.every(w => c.name.toLowerCase().includes(w)));
+    // Searching always covers every channel, whatever category is open
+    const chosen = words.length ? { label: 'Results', test: () => true } : choice('live', live.cat);
+    shown = lib.live.filter(c => chosen.test(c) && words.every(w => c.name.toLowerCase().includes(w)));
+    if (live.cat === 'recent' && !words.length) { const order = new Map(recentIds().map((id, n) => [id, n])); shown.sort((a, b) => order.get(a.id) - order.get(b.id)); }
     cursor = shown.findIndex(c => c.id === live.item?.id);
-    head.textContent = `${live.cat || 'All Channels'} (${shown.length.toLocaleString()})`;
+    head.textContent = `${chosen.label || 'All Channels'} (${shown.length.toLocaleString()})`;
     measure();
     list.scrollTop = Math.max(0, Math.floor(cursor / cols) * ROW - 120);
     render();
@@ -569,7 +634,7 @@ function liveView() {
   rows.addEventListener('click', e => {
     const c = shown[e.target.closest('.ch')?.dataset.i];
     if (!c) return;
-    if (e.target.closest('.fav')) { myList.toggle(c); render(); } else start(c);
+    if (e.target.closest('.fav')) live.toggleFav(c); else start(c);
   });
   list.addEventListener('keydown', e => {
     const col = cursor % cols;
@@ -582,22 +647,40 @@ function liveView() {
   new ResizeObserver(() => list.isConnected && render()).observe(list);
   live.paint = () => { render(); drawGuide(); };
   live.play = start;
-  live.zap = d => { const n = shown.findIndex(c => c.id === live.item?.id); if (shown.length) start(shown[n < 0 ? 0 : (n + d + shown.length) % shown.length]); };
-  live.fav = () => { const c = document.activeElement === list ? shown[cursor] : live.item; if (c) { myList.toggle(c); render(); } };
+  live.zap = d => {
+    const within = shown.some(c => c.id === live.item?.id) ? shown : lib.live;
+    const n = within.findIndex(c => c.id === live.item?.id);
+    start(within[(n + d + within.length) % within.length]);
+  };
+  /** In the window: hide the lists for a bigger picture. In fullscreen: slide the channel list over the video. */
+  const drawer = on => {
+    player.root.classList.toggle('drawer', on);
+    if (on) player.root.append(panel); else if (panel.parentNode !== box) side.after(panel);
+    filter();
+    if (on) list.focus();
+  };
+  live.lists = () => {
+    if (document.fullscreenElement) return drawer(panel.parentNode === box);
+    saveSettings({ wideLive: !settings.wideLive });
+    box.classList.toggle('big', settings.wideLive);
+  };
+  live.closeDrawer = () => { if (!panel || panel.parentNode === box) return false; drawer(false); player.root.focus(); return true; };
+  live.fav = () => { const c = document.activeElement === list ? shown[cursor] : live.item; if (c) live.toggleFav(c); };
+  live.toggleFav = c => { myList.toggle(c, 'favorites'); if (live.cat === 'fav') filter(); else render(); side.redraw(); drawGuide(); };
 
   const viewBtn = h('button', { class: 'p-btn', onclick: () => { saveSettings({ channelView: isGrid() ? 'list' : 'grid' }); drawView(); filter(); } });
   const drawView = () => { viewBtn.replaceChildren(icon(isGrid() ? 'rows' : 'grid')); viewBtn.title = isGrid() ? 'Show as list' : 'Show as logos'; viewBtn.setAttribute('aria-label', viewBtn.title); };
   drawView();
-  const box = h('div', { class: 'live' },
-    catList('Channels', 'All Channels', lib.cats.live, live.cat, c => { live.cat = c; filter(); }),
-    h('div', { class: 'channels' }, h('div', { class: 'find' }, h('div', { class: 'headline' }, head, viewBtn), h('input', { type: 'search', placeholder: 'Search channels', 'aria-label': 'Search channels', value: live.text,
-      oninput: e => { live.text = e.target.value; filter(); }, onkeydown: e => { if (e.key === 'Enter') { list.focus(); move(Math.max(0, cursor)); } } })), list),
-    h('div', { class: 'screen' }, player.root), guide);
+  let side = catList('Channels', 'All Channels', 'live', live.cat, c => { live.cat = c; list.scrollTop = 0; filter(); });
+  const panel = h('div', { class: 'channels' }, h('div', { class: 'find' }, h('div', { class: 'headline' }, head, viewBtn), h('input', { type: 'search', placeholder: 'Search all channels', 'aria-label': 'Search all channels', value: live.text,
+      oninput: e => { live.text = e.target.value; filter(); }, onkeydown: e => { if (e.key === 'Enter') { list.focus(); move(Math.max(0, cursor)); } } })), none, list);
+  const box = h('div', { class: `live${settings.wideLive ? ' big' : ''}` }, side, panel, h('div', { class: 'screen' }, player.root), guide);
   requestAnimationFrame(() => {
     if (!box.isConnected) return;
     const wanted = live.start || live.item || lib.live.find(c => c.id === store.get(`last:${server.pid}`)) || lib.live[0];
     live.start = null;
-    if (live.cat && wanted.cat !== live.cat) live.cat = '';
+    if (!choice('live', live.cat).test(wanted)) live.cat = ''; // opened from elsewhere: show it in the full list
+    if (!live.cat) side.replaceWith(side = catList('Channels', 'All Channels', 'live', '', c => { live.cat = c; list.scrollTop = 0; filter(); }));
     live.item = wanted;
     filter();
     playLive(wanted);
@@ -723,7 +806,8 @@ async function removeServer(s) {
   if (!confirm(`Remove "${s.name}"? Its My List and watch history are deleted too.`)) return;
   await idb('playlists', 'readwrite', t => t.delete(s.pid));
   await idb('catalogs', 'readwrite', t => t.delete(s.pid));
-  for (const k of ['list', 'progress', 'last']) localStorage.removeItem(`${k}:${s.pid}`);
+  for (const k of ['list', 'progress', 'last', 'recent']) localStorage.removeItem(`${k}:${s.pid}`);
+  for (const k of ['live', 'movies', 'series']) localStorage.removeItem(`pins:${s.pid}:${k}`);
   servers = servers.filter(x => x !== s);
   editing = null;
   if (s === server) {
@@ -787,7 +871,9 @@ function drawTools() {
 let lastPage = '';
 function route() {
   const [page = 'home', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
-  if (page !== 'live') { live.paint = live.zap = live.fav = live.play = null; player.stop(); }
+  if (page !== 'live') { if (live.closeDrawer) player.root.classList.remove('drawer');
+    if (live.closeDrawer) player.root.querySelector('.channels')?.remove();
+    live.paint = live.zap = live.fav = live.play = live.lists = live.closeDrawer = null; player.stop(); }
   stage = null;
   if (page !== 'servers') editing = null;
   const views = { home: homeView, live: liveView, movies: () => gridView('movies'), series: () => id ? detailView('series', decodeURIComponent(id)) : gridView('series'),
@@ -810,6 +896,8 @@ addEventListener('hashchange', () => {
   if (inNav) $('nav').querySelector('[aria-current]')?.focus();
   else if (document.activeElement === document.body) ($('view').querySelector('.bigplay, .btn.primary, .poster, #list') || $('nav').querySelector('[aria-current]'))?.focus({ preventScroll: true });
 });
+
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) live.closeDrawer?.(); });
 
 /** Move focus to the nearest control in a direction, for TV remotes and keyboards. */
 function moveFocus(key, scope) {
@@ -841,7 +929,7 @@ document.addEventListener('keydown', e => {
   const done = () => e.preventDefault();
   if (k === 'Escape' || k === 'Backspace' || k === 'BrowserBack' || k === 'GoBack') {
     done();
-    if (player.closeMenu()) return;
+    if (player.closeMenu() || live.closeDrawer?.()) return;
     if (document.fullscreenElement || stage) goBack();
     return;
   }
@@ -851,7 +939,8 @@ document.addEventListener('keydown', e => {
     if (k === 'MediaPlayPause' || k === 'k' || k === 'K' || (k === ' ' && (t === player.root || t === document.body || (inPlayer && t.tagName !== 'BUTTON')))) { done(); return player.toggle(); }
   }
   if (isLive) {
-    const full = !!document.fullscreenElement;
+    const full = !!document.fullscreenElement && !t.closest('.channels');
+    if (k === 'l' || k === 'L' || (full && k === 'Enter' && t.tagName !== 'BUTTON')) { done(); return live.lists(); }
     if (k === 'PageDown' || k === 'ChannelDown' || (full && t.closest('.p-row') === null && k === 'ArrowDown')) { done(); return live.zap(1); }
     if (k === 'PageUp' || k === 'ChannelUp' || (full && t.closest('.p-row') === null && k === 'ArrowUp')) { done(); return live.zap(-1); }
     if (k === 's' || k === 'S') { done(); return live.fav(); }
