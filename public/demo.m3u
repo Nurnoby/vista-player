@@ -1,0 +1,23 @@
+#EXTM3U
+#EXTINF:-1 group-title="Test channels",Bunny Loop
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 group-title="Test channels",BipBop Classic
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
+#EXTINF:-1 group-title="Test channels",BipBop with subtitles
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
+#EXTINF:-1 tvg-type="movie" group-title="Sci-fi" backdrop="/demo/steel2.jpg" tvg-logo="/demo/steel2.jpg" plot="A group of warriors and scientists gather at the Oude Kerk in Amsterdam to stage a crucial event from the past, in a desperate attempt to save the world from destructive robots.",Tears of Steel (2012)
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+#EXTINF:-1 tvg-type="movie" group-title="Fantasy" backdrop="/demo/sintel.jpg" tvg-logo="/demo/sintel-poster.jpg" plot="A lonely young woman, Sintel, helps and befriends a dragon she calls Scales. When he is taken from her, she sets out on a dangerous quest to find her lost friend.",Sintel (2010)
+https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.720p.vp9.webm
+#EXTINF:-1 tvg-type="movie" group-title="Fantasy" backdrop="/demo/spring.jpg" tvg-logo="/demo/spring.jpg" plot="A shepherd girl and her dog face ancient spirits in order to continue the cycle of life.",Spring (2019)
+https://upload.wikimedia.org/wikipedia/commons/a/a5/Spring_-_Blender_Open_Movie.webm
+#EXTINF:-1 tvg-type="movie" group-title="Comedy" backdrop="/demo/bunny.jpg" tvg-logo="/demo/bunny-poster.jpg" plot="A giant rabbit with a heart bigger than himself takes gentle revenge on three rodents who bully the smaller animals of the forest.",Big Buck Bunny (2008)
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-type="movie" group-title="Sci-fi" tvg-logo="/demo/elephants-poster.jpg" plot="Proog leads young Emo through the strange workings of a vast machine that only one of them seems to see.",Elephants Dream (2006)
+https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4
+#EXTINF:-1 tvg-type="series" group-title="Animation" tvg-logo="/demo/cam1.png" plot="Koro the llama tries to cross a road in Patagonia.",Caminandes S01E01 Llama Drama
+https://upload.wikimedia.org/wikipedia/commons/transcoded/d/d0/Caminandes-_Llama_Drama_-_Short_Movie.ogv/Caminandes-_Llama_Drama_-_Short_Movie.ogv.720p.vp9.webm
+#EXTINF:-1 tvg-type="series" group-title="Animation" tvg-logo="/demo/cam2.png" plot="Koro meets an electric fence on the way to greener grass.",Caminandes S01E02 Gran Dillama
+https://upload.wikimedia.org/wikipedia/commons/7/7c/Caminandes_-_Gran_Dillama_-_Blender_Foundation%27s_new_Open_Movie.webm
+#EXTINF:-1 tvg-type="series" group-title="Animation" tvg-logo="/demo/cam3.png" plot="Winter has come, and Koro competes with a penguin for the last red berries.",Caminandes S01E03 Llamigos
+https://upload.wikimedia.org/wikipedia/commons/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm
